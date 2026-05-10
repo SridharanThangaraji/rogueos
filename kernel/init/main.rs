@@ -116,6 +116,11 @@ pub extern "sysv64" fn kernel_main(bootinfo: *const libs::BootInfo) -> ! {
     crate::memory::paging::init();
     crate::arch::serial::write_str("[KRN] paging_init_done\r\n");
 
+    // Phase 0c: APIC timer — must run after paging so 0xFEE0_0000 can be mapped.
+    crate::arch::serial::write_str("[KRN] step0c: apic_init\r\n");
+    crate::arch::x86_64::apic::init();
+    crate::arch::serial::write_str("[KRN] step0c: apic_ready\r\n");
+
     // Phase 1: TTY on top of serial + PS/2 keyboard.
     crate::arch::serial::write_str("[KRN] step1: tty_ps2_init\r\n");
     crate::drivers::tty::init();

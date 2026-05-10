@@ -61,7 +61,7 @@ pub extern "C" fn syscall_entry_rust(regs: *mut SyscallRegs) -> u64 {
     unsafe {
         CURRENT_SYSCALL_REGS_PTR = regs as usize;
         let r = &*regs;
-        crate::syscall::syscall_dispatch(
+        let ret = crate::syscall::syscall_dispatch(
             r.rax,
             r.rdi,
             r.rsi,
@@ -69,7 +69,14 @@ pub extern "C" fn syscall_entry_rust(regs: *mut SyscallRegs) -> u64 {
             r.r10, // 4th arg from r10 (rcx is user RIP)
             r.r8,
             r.r9,
-        )
+        );
+        // Check if the timer ISR set PREEMPT_PENDING while we were in kernel mode.
+        // If so, attempt to schedule another process before returning to user space.
+        if crate::arch::x86_64::exceptions::PREEMPT_PENDING {
+            crate::arch::x86_64::exceptions::PREEMPT_PENDING = false;
+            crate::process::schedule_if_needed();
+        }
+        ret
     }
 }
 

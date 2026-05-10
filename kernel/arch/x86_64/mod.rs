@@ -1,6 +1,7 @@
 //! x86_64: entry, GDT, IDT, serial, halt. Paging lives in crate::memory::paging.
 
 mod port;
+pub mod apic;
 pub mod cpuid;
 pub mod debug_regs;
 pub mod gdt;

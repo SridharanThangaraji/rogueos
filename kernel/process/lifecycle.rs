@@ -319,6 +319,27 @@ pub fn spawn_by_program_id(program_id: u32, cap_mask: u64) -> Option<process::Pi
     pid::get_descriptor(idx).map(|p| p.pid)
 }
 
+/// Called when PREEMPT_PENDING is set on syscall return.
+/// If there's another runnable process, re-enqueue the current process and switch to the next one.
+/// Since we're called from syscall_entry_rust (not from interrupt context), the current process's
+/// user RIP/RSP are already in the saved syscall regs (RCX = user RIP, original RSP saved).
+pub fn schedule_if_needed() {
+    // Re-enqueue current process so it stays on the runqueue.
+    if let Some(cur_idx) = pid::current_index() {
+        if let Some(slot) = pid::get_descriptor_mut(cur_idx) {
+            if slot.state == ProcessState::Running {
+                slot.state = ProcessState::Runnable;
+            }
+        }
+        scheduler::enqueue_runqueue(cur_idx);
+    }
+    // Pick the next process to run.
+    if let Some(next_idx) = scheduler::dequeue_runqueue() {
+        run_first_process(next_idx); // does not return
+    }
+    // No other runnable process: just continue the current one.
+}
+
 fn state_to_u8(s: ProcessState) -> u8 {
     match s {
         ProcessState::Empty => 0,

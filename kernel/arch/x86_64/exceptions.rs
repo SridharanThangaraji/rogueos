@@ -94,10 +94,31 @@ pub unsafe extern "C" fn ud_fault_stub() {
     );
 }
 
-/// Very simple IRQ0 handler: just log that it fired and return.
+/// Set when tick_current() says a reschedule is needed; checked on syscall return.
+pub static mut PREEMPT_PENDING: bool = false;
+
+/// Tick counter for rate-limited logging (log every 1000 ticks).
+static mut IRQ0_TICK_COUNT: u64 = 0;
+
+/// IRQ0 handler: send APIC EOI, advance scheduler tick, set PREEMPT_PENDING if needed.
 #[no_mangle]
 pub extern "C" fn irq0_handler() {
-    crate::arch::serial::write_str("[INT] irq0\r\n");
+    // Send EOI to the Local APIC first so it can accept the next interrupt.
+    crate::arch::x86_64::apic::eoi();
+
+    unsafe {
+        IRQ0_TICK_COUNT = IRQ0_TICK_COUNT.wrapping_add(1);
+        if IRQ0_TICK_COUNT % 1000 == 0 {
+            crate::arch::serial::write_str("[INT] irq0 tick=");
+            crate::arch::serial::write_hex(IRQ0_TICK_COUNT);
+            crate::arch::serial::write_str("\r\n");
+        }
+
+        let resched = crate::process::tick_current();
+        if resched {
+            PREEMPT_PENDING = true;
+        }
+    }
 }
 
 /// IDT entry for IRQ0 (vector 0x20). No error code is pushed.

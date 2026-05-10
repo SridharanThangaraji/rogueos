@@ -11,7 +11,7 @@ pub(crate) mod scheduler;
 
 pub use lifecycle::{
     create_user_process, exit_current_and_schedule, get_proc_info_snapshot, run_first_process,
-    spawn_by_program_id,
+    schedule_if_needed, spawn_by_program_id,
 };
 pub use ipc::{ipc_clear, ipc_dequeue, ipc_enqueue};
 pub use pid::{
