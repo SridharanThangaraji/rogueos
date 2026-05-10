@@ -1,11 +1,36 @@
 //! Process syscalls: exit, spawn, get_proc_info, getpid, waitpid.
 
+use crate::process::BlockedReason;
 use crate::process::ProcessState;
 use crate::syscall::user_ptr::{self, SysErr};
 use libs::{ProcInfo, WNOHANG};
 
 pub(super) fn sys_exit(status: i32) -> ! {
     crate::process::exit_current_and_schedule(Some(status));
+}
+
+/// SYS_KILL — send signal to target_pid. Requires CAP_KILL.
+pub(super) fn sys_kill(target_pid: u32, signal: u32) -> Result<u64, SysErr> {
+    let idx = crate::process::index_of_pid(target_pid).ok_or(SysErr::NOENT)?;
+    crate::process::signal::send_signal(idx, signal);
+    Ok(0)
+}
+
+/// SYS_THREAD_CREATE — create a thread in the same address space.
+pub(super) fn sys_thread_create(entry: u64, stack_top: u64, arg: u64) -> Result<u64, SysErr> {
+    let tid = crate::process::thread::create_thread(entry, stack_top, arg)
+        .ok_or(SysErr::NOMEM)?;
+    Ok(tid as u64)
+}
+
+/// SYS_THREAD_EXIT — exit this thread slot.
+pub(super) fn sys_thread_exit(status: i32) -> ! {
+    crate::process::exit_current_and_schedule(Some(status));
+}
+
+/// SYS_THREAD_JOIN — wait for a thread to exit (same as waitpid for now).
+pub(super) fn sys_thread_join(tid: u32, status_ptr: *mut i32) -> Result<u64, SysErr> {
+    sys_waitpid(tid, status_ptr, 0)
 }
 
 /// SYS_SPAWN(program_id, cap_mask).
@@ -68,7 +93,7 @@ pub(super) fn sys_waitpid(pid: u32, status_ptr: *mut i32, options: u32) -> Resul
         pcb.trap_frame.rsp = user_rsp;
         pcb.trap_frame.cs = (crate::arch::x86_64::gdt::USER_CS | 3) as u64;
         pcb.trap_frame.ss = (crate::arch::x86_64::gdt::USER_SS | 3) as u64;
-        pcb.state = ProcessState::Blocked;
+        pcb.state = ProcessState::Blocked(BlockedReason::WaitPid(pid));
         pcb.waiting_for = Some(pid);
     }
     crate::process::scheduler::remove_from_runqueue(current_idx);

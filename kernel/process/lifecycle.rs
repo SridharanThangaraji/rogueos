@@ -8,7 +8,7 @@ use crate::process::context;
 use crate::process::loader;
 use crate::process::pid;
 use crate::process::process::{
-    self, ProcessDescriptor, ProcessState, TrapFrame, USER_STACK_PAGES, USER_STACK_TOP,
+    self, BlockedReason, ProcessDescriptor, ProcessState, TrapFrame, USER_STACK_PAGES, USER_STACK_TOP,
 };
 use crate::process::scheduler;
 
@@ -324,8 +324,59 @@ fn state_to_u8(s: ProcessState) -> u8 {
         ProcessState::Empty => 0,
         ProcessState::Runnable => 1,
         ProcessState::Running => 2,
-        ProcessState::Blocked => 3,
+        ProcessState::Blocked(_) => 3,
         ProcessState::Dead => 4,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Blocking sleep / wake helpers
+// ---------------------------------------------------------------------------
+
+/// Allocate a kernel stack for the given process table index.
+/// Exposed as pub(crate) so thread.rs can call it independently.
+pub(crate) fn alloc_kernel_stack(idx: usize) -> Option<u64> {
+    pid::alloc_kernel_stack(idx)
+}
+
+/// Block the current process with the given reason, then schedule the next.
+/// Does not return — jumps to the next runnable process.
+pub fn sleep_current(reason: BlockedReason) -> ! {
+    let idx = pid::current_index()
+        .expect("sleep_current: no current process");
+    if let Some(pcb) = pid::get_descriptor_mut(idx) {
+        pcb.state = ProcessState::Blocked(reason);
+    }
+    scheduler::remove_from_runqueue(idx);
+    pid::set_current(None);
+    if let Some(next_idx) = scheduler::dequeue_runqueue() {
+        run_first_process(next_idx)
+    } else {
+        loop { unsafe { core::arch::asm!("hlt"); } }
+    }
+}
+
+/// Wake a blocked process by index. Moves it back to Runnable and enqueues it.
+pub fn wake_process(idx: usize) {
+    if let Some(pcb) = pid::get_descriptor_mut(idx) {
+        if matches!(pcb.state, ProcessState::Blocked(_)) {
+            pcb.state = ProcessState::Runnable;
+            scheduler::enqueue_runqueue(idx);
+        }
+    }
+}
+
+/// Called from timer tick: wake any process whose SleepTicks deadline has passed.
+pub fn wake_sleeping_processes(current_tick: u64) {
+    for i in 0..process::MAX_PROCESSES {
+        let should_wake = if let Some(pcb) = pid::get_descriptor(i) {
+            matches!(pcb.state, ProcessState::Blocked(BlockedReason::SleepTicks(wake_at)) if current_tick >= wake_at)
+        } else {
+            false
+        };
+        if should_wake {
+            wake_process(i);
+        }
     }
 }
 

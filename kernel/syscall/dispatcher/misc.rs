@@ -1,5 +1,6 @@
-//! Misc syscalls: reboot, debug_dump_ptes, gettime.
+//! Misc syscalls: reboot, debug_dump_ptes, gettime, sleep.
 
+use crate::process::BlockedReason;
 use crate::syscall::user_ptr::{self, SysErr};
 
 // ── CMOS RTC helpers ─────────────────────────────────────────────────────────
@@ -94,4 +95,12 @@ pub(super) fn sys_debug_dump_ptes(_cr3: u64, va_start: u64, va_end: u64) -> Resu
     let cr3 = user_ptr::current_cr3()?;
     crate::memory::paging::dump_ptes_range_serial(cr3, va_start, va_end);
     Ok(0)
+}
+
+/// SYS_SLEEP — sleep for `ms` milliseconds (approx 4ms per kernel tick).
+/// Never returns normally; the process is rescheduled on wakeup.
+pub(super) fn sys_sleep(ms: u64) -> ! {
+    let ticks = ms / 4 + 1;
+    let wake_at = crate::process::current_tick().wrapping_add(ticks);
+    crate::process::sleep_current(BlockedReason::SleepTicks(wake_at));
 }

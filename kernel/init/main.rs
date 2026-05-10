@@ -142,9 +142,27 @@ pub extern "sysv64" fn kernel_main(bootinfo: *const libs::BootInfo) -> ! {
         crate::arch::serial::write_str("[KRN] step3: nvme_absent\r\n");
     }
 
-    // Phase 4: simple_fs root mount.
+    // Phase 4: filesystem mount. Try RogueFS first; fall back to SimpleFS.
     crate::arch::serial::write_str("[KRN] step4: mount_root\r\n");
-    let root_ok = nvme_ready && crate::fs::mount_root();
+    let root_ok = if nvme_ready {
+        // Try RogueFS first
+        let rogue_ok = crate::fs::roguefs::mount();
+        if !rogue_ok {
+            crate::arch::serial::write_str("[KRN] step4: roguefs mount failed, formatting\r\n");
+            crate::fs::roguefs::format();
+            let _ = crate::fs::roguefs::mount();
+        }
+        if crate::fs::roguefs::root_mounted() {
+            crate::arch::serial::write_str("[KRN] step4: roguefs mounted\r\n");
+            true
+        } else {
+            // Fall back to SimpleFS
+            crate::arch::serial::write_str("[KRN] step4: roguefs unavailable, using simplefs\r\n");
+            crate::fs::mount_root()
+        }
+    } else {
+        false
+    };
     if root_ok {
         crate::arch::serial::write_str("[KRN] step4: mount_root_ok\r\n");
     } else {

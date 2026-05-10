@@ -57,7 +57,7 @@ pub fn reap_dead(pid: u32) -> Option<(Pid, Option<i32>)> {
         let any = pid == 0 || pid == u32::MAX;
         for i in 0..MAX_PROCESSES {
             if let Some(ref p) = PROCESS_TABLE[i] {
-                if p.state != super::process::ProcessState::Dead {
+                if !matches!(p.state, super::process::ProcessState::Dead) {
                     continue;
                 }
                 if !any && p.pid != pid {
@@ -148,18 +148,18 @@ pub fn index_of_pid(pid: Pid) -> Option<usize> {
 /// Wake any process blocked in sys_waitpid waiting for `dead_pid` (or any child if u32::MAX).
 /// Sets the waiter Runnable and re-enqueues it. Called from exit_current_and_schedule.
 pub fn wake_waiters_for(dead_pid: Pid) {
+    use super::process::{ProcessState, BlockedReason};
     unsafe {
         for i in 0..MAX_PROCESSES {
             if let Some(ref mut p) = PROCESS_TABLE[i] {
-                if p.state != super::process::ProcessState::Blocked {
-                    continue;
-                }
-                let matches = match p.waiting_for {
-                    None => false,
-                    Some(w) => w == dead_pid || w == u32::MAX,
+                let is_waitpid_blocked = match p.state {
+                    ProcessState::Blocked(BlockedReason::WaitPid(w)) => {
+                        w == dead_pid || w == u32::MAX
+                    }
+                    _ => false,
                 };
-                if matches {
-                    p.state = super::process::ProcessState::Runnable;
+                if is_waitpid_blocked {
+                    p.state = ProcessState::Runnable;
                     p.waiting_for = None;
                     super::scheduler::enqueue_runqueue(i);
                 }

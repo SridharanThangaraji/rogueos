@@ -29,8 +29,8 @@ use libs::{
     SYS_HW_BP_SET, SYS_HW_BP_CLEAR, SYS_HW_BP_QUERY,
     SYS_PERF_OPEN, SYS_PERF_READ, SYS_PERF_CLOSE,
     SYS_SET_NICE,
-    // Time
-    SYS_GETTIME,
+    // Time / sleep
+    SYS_GETTIME, SYS_SLEEP,
     // Capability + journal
     SYS_CAP_GRANT, SYS_CAP_REVOKE, SYS_CAP_QUERY,
     SYS_JOURNAL_WRITE, SYS_JOURNAL_READ,
@@ -38,6 +38,8 @@ use libs::{
     SYS_MMAP, SYS_MUNMAP,
     // Information flow control
     SYS_IFLOW_GET, SYS_IFLOW_TAINT, SYS_IFLOW_DECLASSIFY, SYS_IFLOW_ENDORSE,
+    // Signal / thread
+    SYS_KILL, SYS_THREAD_CREATE, SYS_THREAD_EXIT, SYS_THREAD_JOIN,
     cap,
 };
 
@@ -78,7 +80,7 @@ pub extern "C" fn syscall_dispatch(
         }
     }
     crate::process::check_current_kernel_stack_canary();
-    match num {
+    let ret = match num {
         SYS_READ => user_ptr::result_to_rax(io::sys_read(a1 as u32, a2 as *mut u8, a3 as usize), |v| v as u64, |e| e.0),
         SYS_WRITE => user_ptr::result_to_rax(io::sys_write(a1 as u32, a2 as *const u8, a3 as usize), |v| v as u64, |e| e.0),
         SYS_OPEN => user_ptr::result_to_rax(io::sys_open(a1 as *const u8, a2 as usize, a3 as u32), |v| v as u64, |e| e.0),
@@ -266,8 +268,35 @@ pub extern "C" fn syscall_dispatch(
         SYS_IFLOW_ENDORSE => user_ptr::result_to_rax(
             iflow::sys_iflow_endorse(a1 as u32, a2), |v| v, |e| e.0),
 
+        // ── Signals ──────────────────────────────────────────────────────────
+        SYS_KILL => {
+            if let Err(e) = crate::capability::require(cap::KILL, "kill") { return e.0 as u64; }
+            user_ptr::result_to_rax(
+                process::sys_kill(a1 as u32, a2 as u32), |v| v, |e| e.0)
+        }
+
+        // ── Scheduler: sleep ─────────────────────────────────────────────────
+        SYS_SLEEP => misc::sys_sleep(a1),
+
+        // ── Threads ──────────────────────────────────────────────────────────
+        SYS_THREAD_CREATE => user_ptr::result_to_rax(
+            process::sys_thread_create(a1, a2, a3), |v| v, |e| e.0),
+        SYS_THREAD_EXIT => process::sys_thread_exit(a1 as i32),
+        SYS_THREAD_JOIN => user_ptr::result_to_rax(
+            process::sys_thread_join(a1 as u32, a2 as *mut i32), |v| v, |e| e.0),
+
         _ => SysErr::INVAL.0 as u64,
+    };
+
+    // After every syscall, check for pending signals before returning to userland.
+    // (SYS_SLEEP / SYS_EXIT / SYS_THREAD_EXIT never reach this point.)
+    if let Some(idx) = crate::process::current_index() {
+        if crate::process::signal::deliver_pending(idx) {
+            crate::process::exit_current_and_schedule(Some(-1));
+        }
     }
+
+    ret
 }
 
 /// Copy path from user into static BUF; return name-only slice. len 0 = null-terminated. Validates range first.

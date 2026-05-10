@@ -28,6 +28,16 @@ pub extern "C" fn gp_fault_handler(error_code: u64, rip: u64, cs: u64) -> ! {
     crate::arch::serial::write_str(" err=");
     crate::arch::serial::write_hex(error_code);
     crate::arch::serial::write_str("\r\n");
+
+    if cpl == 3 {
+        // User-mode GP fault: kill the process cleanly rather than halting the kernel.
+        if let Some(idx) = crate::process::pid::current_index() {
+            crate::process::signal::send_signal(idx, crate::process::signal::SIGSEGV);
+        }
+        crate::process::exit_current_and_schedule(Some(-11));
+    }
+
+    // Kernel-mode fault: halt.
     crate::drivers::framebuffer::clear(0xFF_00_00_80);
     crate::drivers::framebuffer::flush();
     loop {
@@ -48,6 +58,11 @@ pub extern "C" fn double_fault_handler() -> ! {
 #[no_mangle]
 pub extern "C" fn ud_fault_handler() -> ! {
     log_fault("UD", 6);
+    // For #UD we don't have CS on the stack here; assume user if a process is running.
+    if let Some(idx) = crate::process::pid::current_index() {
+        crate::process::signal::send_signal(idx, crate::process::signal::SIGSEGV);
+        crate::process::exit_current_and_schedule(Some(-4));
+    }
     crate::drivers::framebuffer::clear(0xFF_80_40_40);
     crate::drivers::framebuffer::flush();
     loop {

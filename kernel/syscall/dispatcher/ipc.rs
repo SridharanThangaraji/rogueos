@@ -1,6 +1,7 @@
 //! Syscall handlers for SYS_IPC_SEND and SYS_IPC_RECV.
 
 use crate::process;
+use crate::process::BlockedReason;
 use crate::syscall::user_ptr::{self, SysErr};
 use libs::{IPC_NONBLOCK, RwmMsg, SYSERR_AGAIN};
 
@@ -41,6 +42,13 @@ pub fn sys_ipc_send(
         return Err(SysErr::NOMEM);
     }
 
+    // Wake the receiver if it is blocked waiting for an IPC message.
+    if let Some(pcb) = process::get_descriptor(target_idx) {
+        if matches!(pcb.state, process::ProcessState::Blocked(BlockedReason::IpcRecv)) {
+            process::wake_process(target_idx);
+        }
+    }
+
     Ok(0)
 }
 
@@ -71,9 +79,20 @@ pub fn sys_ipc_recv(out_ptr: *mut RwmMsg, flags: u32) -> Result<u64, SysErr> {
             if flags & IPC_NONBLOCK != 0 {
                 Err(SysErr(SYSERR_AGAIN))
             } else {
-                // Blocking recv: for now behave like non-blocking (no scheduler sleep yet).
-                // TODO: set process state to Blocked and reschedule.
-                Err(SysErr(SYSERR_AGAIN))
+                // Blocking recv: save user context for syscall restart, then block.
+                let user_rip = crate::arch::x86_64::syscall_entry::get_user_rip();
+                let user_rflags = crate::arch::x86_64::syscall_entry::get_user_rflags();
+                let user_rsp = crate::arch::x86_64::syscall_entry::get_user_rsp();
+                if let Some(pcb) = crate::process::get_descriptor_mut(idx) {
+                    // Restart: re-execute SYSCALL instruction on wakeup.
+                    pcb.trap_frame.rip = user_rip.saturating_sub(2);
+                    pcb.trap_frame.rflags = user_rflags | 0x200;
+                    pcb.trap_frame.rsp = user_rsp;
+                    pcb.trap_frame.cs = (crate::arch::x86_64::gdt::USER_CS | 3) as u64;
+                    pcb.trap_frame.ss = (crate::arch::x86_64::gdt::USER_SS | 3) as u64;
+                }
+                // sleep_current never returns; process will retry syscall on wakeup.
+                crate::process::sleep_current(BlockedReason::IpcRecv);
             }
         }
     }

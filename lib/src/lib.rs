@@ -94,6 +94,8 @@ pub const SYS_SET_NICE: u64 = 0x420;
 /// Returns packed u64: bits[55:40]=year, [39:32]=month, [31:24]=day,
 ///   [23:16]=hour, [15:8]=minute, [7:0]=second. All values are calendar values.
 pub const SYS_GETTIME: u64 = 0x421;
+/// Sleep for a given number of milliseconds. Args: ms (u64). Never returns until sleep is done.
+pub const SYS_SLEEP: u64 = 0x422;
 
 // ── MMAP syscalls (namespace 0x430) ────────────────────────────────────────
 /// Map anonymous pages. Args: pages (u64), prot (u32). Returns VA or negative error.
@@ -163,7 +165,7 @@ pub mod cap {
     pub const PROC_INFO:  u64 = 1 << 12;
     /// Read/write the Cogman restart journal.
     pub const JOURNAL:    u64 = 1 << 13;
-    /// Adjust own scheduling priority: SYS_SET_NICE.
+    /// Adjust own scheduling priority: SYS_SET_NICE / SYS_SLEEP.
     pub const SCHED:      u64 = 1 << 14;
     /// Send arbitrary signals / SYS_KILL (future).
     pub const KILL:       u64 = 1 << 15;
@@ -185,6 +187,14 @@ pub mod cap {
     pub const SHELL: u64 = SPAWN | FS_READ | FS_WRITE | IPC_SEND | IPC_RECV | DISPLAY | INPUT;
     /// WM / compositor: display + input + compositor + spawn + ipc + shm.
     pub const COMPOSITOR_WM: u64 = DISPLAY | INPUT | COMPOSITOR | SPAWN | IPC_SEND | IPC_RECV | SHM;
+}
+
+/// Signal constants for SYS_KILL and process signal delivery.
+pub mod signal {
+    pub const SIGKILL: u32 = 1 << 8;   // unconditional kill
+    pub const SIGSEGV: u32 = 1 << 11;  // segmentation fault
+    pub const SIGTERM: u32 = 1 << 15;  // termination request
+    pub const SIGCHLD: u32 = 1 << 17;  // child changed state (default: ignore)
 }
 
 /// Memory protection constants for SYS_MMAP.
@@ -508,6 +518,14 @@ pub const SYS_GET_PROC_INFO: u64 = 0x302;
 pub const SYS_GETPID: u64 = 0x303;
 /// Reap a dead process. Args: pid (0 or u32::MAX = any), status_ptr (*mut i32 or null), options (0). Returns reaped pid or negative error.
 pub const SYS_WAITPID: u64 = 0x304;
+/// Send a signal to a process. Args: target_pid (u32), signal (u32). Returns 0 or negative error.
+pub const SYS_KILL: u64 = 0x305;
+/// Create a thread in the same address space. Args: entry (u64), stack_top (u64), arg (u64). Returns new tid or negative error.
+pub const SYS_THREAD_CREATE: u64 = 0x310;
+/// Exit the current thread. Args: status (i32). Never returns.
+pub const SYS_THREAD_EXIT: u64 = 0x311;
+/// Join a thread by tid. Args: tid (u32), out_status (*mut i32). Returns 0 or negative error.
+pub const SYS_THREAD_JOIN: u64 = 0x312;
 
 /// Physical address where the bootloader writes [`BootInfo`].
 ///

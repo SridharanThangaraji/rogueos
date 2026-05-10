@@ -24,6 +24,7 @@ use libs::{
     SYS_CAP_GRANT, SYS_CAP_REVOKE, SYS_CAP_QUERY,
     SYS_JOURNAL_WRITE, SYS_JOURNAL_READ,
     SYS_IFLOW_GET, SYS_IFLOW_TAINT, SYS_IFLOW_DECLASSIFY, SYS_IFLOW_ENDORSE,
+    SYS_KILL, SYS_SLEEP, SYS_THREAD_CREATE, SYS_THREAD_EXIT, SYS_THREAD_JOIN,
 };
 
 #[cfg(not(test))]
@@ -884,6 +885,105 @@ pub fn sys_reboot(mode: u32) -> isize {
             "syscall",
             in("rax") SYS_REBOOT,
             in("rdi") mode as u64,
+            lateout("rax") ret,
+            out("rcx") _,
+            out("r11") _,
+            options(nostack, preserves_flags)
+        );
+    }
+    ret
+}
+
+// ── Signal syscalls ───────────────────────────────────────────────────────
+
+/// Send signal `signal` to `target_pid`. Requires CAP_KILL. Returns 0 or negative errno.
+#[inline(always)]
+pub fn sys_kill(target_pid: u32, signal: u32) -> isize {
+    let ret: isize;
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            in("rax") SYS_KILL,
+            in("rdi") target_pid as u64,
+            in("rsi") signal as u64,
+            lateout("rax") ret,
+            out("rcx") _,
+            out("r11") _,
+            options(nostack, preserves_flags)
+        );
+    }
+    ret
+}
+
+// ── Scheduler: sleep ─────────────────────────────────────────────────────
+
+/// Sleep for `ms` milliseconds. Returns 0 when woken (may be earlier if signalled).
+#[inline(always)]
+pub fn sys_sleep(ms: u64) -> isize {
+    let ret: isize;
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            in("rax") SYS_SLEEP,
+            in("rdi") ms,
+            lateout("rax") ret,
+            out("rcx") _,
+            out("r11") _,
+            options(nostack, preserves_flags)
+        );
+    }
+    ret
+}
+
+// ── Thread syscalls ───────────────────────────────────────────────────────
+
+/// Create a thread in the same address space.
+/// `entry`: user VA of thread function; `stack_top`: user VA of thread stack top;
+/// `arg`: value placed in an implementation-defined location (see thread ABI).
+/// Returns new tid (> 0) or negative errno.
+#[inline(always)]
+pub fn sys_thread_create(entry: u64, stack_top: u64, arg: u64) -> isize {
+    let ret: isize;
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            in("rax") SYS_THREAD_CREATE,
+            in("rdi") entry,
+            in("rsi") stack_top,
+            in("rdx") arg,
+            lateout("rax") ret,
+            out("rcx") _,
+            out("r11") _,
+            options(nostack, preserves_flags)
+        );
+    }
+    ret
+}
+
+/// Exit the current thread with `status`. Never returns.
+#[inline(always)]
+pub fn sys_thread_exit(status: i32) -> ! {
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            in("rax") SYS_THREAD_EXIT,
+            in("rdi") status as u64,
+            options(nostack, noreturn)
+        );
+    }
+}
+
+/// Wait for thread `tid` to exit, optionally writing its exit status to `status_ptr`.
+/// Returns 0 on success or negative errno.
+#[inline(always)]
+pub fn sys_thread_join(tid: u32, status_ptr: *mut i32) -> isize {
+    let ret: isize;
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            in("rax") SYS_THREAD_JOIN,
+            in("rdi") tid as u64,
+            in("rsi") status_ptr as u64,
             lateout("rax") ret,
             out("rcx") _,
             out("r11") _,

@@ -32,14 +32,45 @@ pub struct TrapFrame {
     pub ss: u64,
 }
 
+/// Reason a process is blocked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BlockedReason {
+    /// Waiting for an IPC message.
+    IpcRecv,
+    /// Waiting for a specific child to exit (u32::MAX = any child).
+    WaitPid(u32),
+    /// Sleeping until the kernel tick counter reaches this value.
+    SleepTicks(u64),
+}
+
 /// Process state for the scheduler.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ProcessState {
     Empty,
     Runnable,
     Running,
-    Blocked,
+    /// Process is blocked for the given reason.
+    Blocked(BlockedReason),
     Dead,
+}
+
+// ---------------------------------------------------------------------------
+// Kernel tick counter (incremented by timer IRQ, ~4ms per tick)
+// ---------------------------------------------------------------------------
+
+/// Global kernel tick counter. Incremented on each timer IRQ.
+pub static mut KERNEL_TICK: u64 = 0;
+
+/// Read the current kernel tick count.
+#[inline]
+pub fn current_tick() -> u64 {
+    unsafe { KERNEL_TICK }
+}
+
+/// Increment the kernel tick counter (called from timer IRQ handler).
+#[inline]
+pub fn increment_tick() {
+    unsafe { KERNEL_TICK = KERNEL_TICK.wrapping_add(1); }
 }
 
 /// Canary value for memory corruption detection.
@@ -88,6 +119,10 @@ pub struct ProcessDescriptor {
     /// Cogman (pid 1) is born with public secrecy and full integrity.
     /// All other processes are born with the parent's label (inherited at spawn).
     pub iflow: IflowLabel,
+    /// Bitmask of pending signals (use signal::SIGKILL etc. from kernel::process::signal).
+    pub pending_signals: u32,
+    /// PID of the thread group leader; 0 = standalone process (not a thread).
+    pub thread_group: u32,
 }
 
 impl ProcessDescriptor {
@@ -115,6 +150,8 @@ impl ProcessDescriptor {
             pcid: 0,
             caps: CapSet::none(),   // caller must set appropriate caps after construction
             iflow: IflowLabel::default_user(), // caller overrides for pid 1 (Cogman)
+            pending_signals: 0,
+            thread_group: 0,
         }
     }
 
